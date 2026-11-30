@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Soenneker.DataTables.Attributes.Column;
@@ -63,9 +64,23 @@ internal static class SymbolMetadata
     internal static string ExternalName(IPropertySymbol[] path) => Column(path).Data as string ?? string.Join(".", path.Select(JsonName));
     internal static string Field(IPropertySymbol[] path) => Argument(Attribute(path.Last(), "Soenneker.Attributes.MapTo.MapToAttribute")) ?? string.Join(".", path.Select(JsonName));
     internal static string Access(IPropertySymbol[] path) => "item." + string.Join(".", path.Select(property => "@" + property.Name));
-    internal static string Guard(IPropertySymbol[] path) => string.Concat(Enumerable.Range(1, path.Length - 1)
-        .Where(length => path[length - 1].Type.IsReferenceType)
-        .Select(length => Access(path.Take(length).ToArray()) + " != null && "));
+    internal static string Guard(IPropertySymbol[] path)
+    {
+        int lastGuard = path.Length - 2;
+        while (lastGuard >= 0 && !path[lastGuard].Type.IsReferenceType)
+            lastGuard--;
+        if (lastGuard < 0) return string.Empty;
+
+        var result = new StringBuilder();
+        var prefix = new StringBuilder("item");
+        for (int i = 0; i <= lastGuard; i++)
+        {
+            prefix.Append(".@").Append(path[i].Name);
+            if (path[i].Type.IsReferenceType)
+                result.Append(prefix.ToString()).Append(" != null && ");
+        }
+        return result.ToString();
+    }
 
     private static void Visit(INamedTypeSymbol type, IPropertySymbol[] parents, bool nested, HashSet<ITypeSymbol> ancestors, List<IPropertySymbol[]> paths)
     {
