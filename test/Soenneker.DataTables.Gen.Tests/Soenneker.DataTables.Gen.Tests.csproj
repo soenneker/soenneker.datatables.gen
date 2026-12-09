@@ -16,7 +16,7 @@
         <PackageReference Include="Soenneker.DataTables.Attributes.Column" Version="11.0.44" />
         <PackageReference Include="Soenneker.DataTables.Attributes.Searchable" Version="11.0.41" />
         <PackageReference Include="Soenneker.DataTables.Attributes.Orderable" Version="11.0.42" />
-        <PackageReference Include="Soenneker.Attributes.MapTo" Version="11.0.43" />
+        <PackageReference Include="Soenneker.Attributes.MapTo" Version="11.0.44" />
         <Reference Include="Soenneker.Gen.EnumValues" HintPath="$(PkgSoenneker_Gen_EnumValues)/analyzers/dotnet/cs/Soenneker.Gen.EnumValues.dll" />
         <PackageReference Include="TUnit" Version="1.90.6" />
     </ItemGroup>
