@@ -67,7 +67,8 @@ internal static class DataTableEmitter
         {
             string type = TypeName(model);
             code.Append("    /// <summary>Builds a predicate for one searchable column or mapped field; returns null for an unknown or disallowed field.</summary>\n")
-                .Append("    public static global::System.Linq.Expressions.Expression<global::System.Func<").Append(type).Append(", bool>>? GetFieldPredicate(string field, string term)\n    {\n")
+                .Append("    public static global::System.Linq.Expressions.Expression<global::System.Func<").Append(type).Append(", bool>>? GetFieldPredicate(string field, string term) => BuildFieldPredicate(field, term, false);\n")
+                .Append("    private static global::System.Linq.Expressions.Expression<global::System.Func<").Append(type).Append(", bool>>? BuildFieldPredicate(string field, string term, bool inMemory)\n    {\n")
                 .Append("        if (field == null) throw new global::System.ArgumentNullException(nameof(field));\n        if (term == null) throw new global::System.ArgumentNullException(nameof(term));\n        switch (field.ToLowerInvariant())\n        {\n");
             foreach (IPropertySymbol[] column in columns.Where(c => Column(c).Searchable)) EmitPredicate(code, column, columns);
             code.Append("            default: return null;\n        }\n    }\n");
@@ -93,19 +94,21 @@ internal static class DataTableEmitter
         AttributeData? options = Attribute(column.Last(), "Soenneker.DataTables.Gen.DataTableSearchOptionsAttribute");
         bool ignoreCase = Flag(options, "IgnoreCase", true);
         string removed = Text(options, "RemoveCharacters") ?? "";
-        code.Append("                string value = ").Append(Normalize("term", ignoreCase, removed, true)).Append(";\n")
+        code.Append("                string value = ").Append(Normalize("term", ignoreCase, removed)).Append(";\n")
             .Append("                if (value.Length == 0) return item => false;\n");
-        if (column.Last().Type.SpecialType == SpecialType.System_String)
-            code.Append("                return item => ").Append(Guard(column)).Append(Access(column)).Append(" != null && ")
-                .Append(Normalize(Access(column), ignoreCase, removed, false)).Append(".Contains(value);\n");
+        if (column.Last().Type.SpecialType == SpecialType.System_String || !SupportsSearch(column.Last().Type))
+        {
+            var paths = column.Last().Type.SpecialType == SpecialType.System_String ? new[] { column } : StringLeaves(column, columns);
+            string Match(bool invariant) => string.Join(" || ", paths.Select(path =>
+                "(" + Guard(path) + Access(path) + " != null && " + Normalize(Access(path), ignoreCase, removed, invariant) + ".Contains(value))"));
+
+            // Cosmos LINQ translates ToLower but rejects ToLowerInvariant. Keep the latter out of provider expressions.
+            if (ignoreCase)
+                code.Append("                if (inMemory) return item => ").Append(Match(true)).Append(";\n");
+            code.Append("                return item => ").Append(Match(false)).Append(";\n");
+        }
         else if (column.Last().Type.SpecialType == SpecialType.System_Boolean || column.Last().Type is INamedTypeSymbol nullable && nullable.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
             code.Append("                if (!bool.TryParse(value, out bool expected)) return item => false;\n                return item => ").Append(Guard(column)).Append(Access(column)).Append(" == expected;\n");
-        else if (!SupportsSearch(column.Last().Type))
-        {
-            code.Append("                return item => ")
-                .Append(string.Join(" || ", StringLeaves(column, columns).Select(path => "(" + Guard(path) + Access(path) + " != null && " + Normalize(Access(path), ignoreCase, removed, false) + ".Contains(value))")))
-                .Append(";\n");
-        }
         else
         {
             var type = (INamedTypeSymbol)column.Last().Type;
@@ -113,7 +116,7 @@ internal static class DataTableEmitter
             for (int i = 0; i < values.Length; i++)
             {
                 string text = type.TypeKind == TypeKind.Enum ? Quote(values[i].Name) : TypeName(type) + ".@" + values[i].Name + ".Value";
-                code.Append("                bool match").Append(i).Append(" = ").Append(Normalize(text, ignoreCase, removed, true)).Append(".Contains(value);\n");
+                code.Append("                bool match").Append(i).Append(" = ").Append(Normalize(text, ignoreCase, removed)).Append(".Contains(value);\n");
             }
             code.Append("                return item => ").Append(Guard(column)).Append('(');
             if (values.Length == 0) code.Append("false");
@@ -127,10 +130,10 @@ internal static class DataTableEmitter
         code.Append("            }\n");
     }
 
-    private static string Normalize(string expression, bool ignoreCase, string removed, bool constant)
+    private static string Normalize(string expression, bool ignoreCase, string removed, bool invariant = true)
     {
         var code = new StringBuilder(expression);
-        if (ignoreCase) code.Append(constant ? ".ToLowerInvariant()" : ".ToLower()");
+        if (ignoreCase) code.Append(invariant ? ".ToLowerInvariant()" : ".ToLower()");
         foreach (char character in removed.Distinct()) code.Append(".Replace(").Append(Quote(character.ToString())).Append(", \"\")");
         return code.ToString();
     }
@@ -141,10 +144,16 @@ internal static class DataTableEmitter
                 /// <summary>Matches every whitespace-separated term against any allowed field, with null-safe member access. Unknown fields never broaden the search.</summary>
                 public static global::System.Linq.Expressions.Expression<global::System.Func<
             """).Append(type).Append("""
-            , bool>> CreateSearchPredicate(string? search, global::System.Collections.Generic.IEnumerable<string>? fields = null)
+            , bool>> CreateSearchPredicate(string? search, global::System.Collections.Generic.IEnumerable<string>? fields = null) =>
+                    BuildSearchPredicate(search, fields, false);
+
+                private static global::System.Linq.Expressions.Expression<global::System.Func<
+            """).Append(type).Append("""
+            , bool>> BuildSearchPredicate(string? search, global::System.Collections.Generic.IEnumerable<string>? fields, bool inMemory)
                 {
                     if (string.IsNullOrWhiteSpace(search)) return item => true;
-                    string[] selected = global::System.Linq.Enumerable.ToArray(fields ?? SearchableFields);
+                    global::System.Collections.Generic.IReadOnlyList<string> selected =
+                        fields == null ? SearchableFields : global::System.Linq.Enumerable.ToArray(fields);
                     var parameter = global::System.Linq.Expressions.Expression.Parameter(typeof(
             """).Append(type).Append("""
             ), "item");
@@ -152,9 +161,10 @@ internal static class DataTableEmitter
                     foreach (string term in search!.Split((char[]?)null, global::System.StringSplitOptions.RemoveEmptyEntries))
                     {
                         global::System.Linq.Expressions.Expression any = global::System.Linq.Expressions.Expression.Constant(false);
-                        foreach (string field in selected)
+                        for (int index = 0; index < selected.Count; index++)
                         {
-                            var predicate = GetFieldPredicate(field, term);
+                            string field = selected[index];
+                            var predicate = BuildFieldPredicate(field, term, inMemory);
                             if (predicate != null)
                                 any = global::System.Linq.Expressions.Expression.OrElse(any, new global::Soenneker.DataTables.Gen.Internal.DataTableParameterReplacer(predicate.Parameters[0], parameter).Visit(predicate.Body));
                         }
@@ -170,7 +180,8 @@ internal static class DataTableEmitter
             > query, string? search, global::System.Collections.Generic.IEnumerable<string>? fields = null)
                 {
                     if (query == null) throw new global::System.ArgumentNullException(nameof(query));
-                    return string.IsNullOrWhiteSpace(search) ? query : global::System.Linq.Queryable.Where(query, CreateSearchPredicate(search, fields));
+                    return string.IsNullOrWhiteSpace(search) ? query : global::System.Linq.Queryable.Where(query,
+                        BuildSearchPredicate(search, fields, query.Provider is global::System.Linq.EnumerableQuery));
                 }
             """);
     }

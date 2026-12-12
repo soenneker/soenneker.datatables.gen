@@ -60,7 +60,7 @@ Optional typed predicates are enabled explicitly with `[GenerateDataTable(Genera
 RequestDataOptions options = PhoneNumberDataTable.ToRequestDataOptions(request);
 ```
 
-The adapter accepts `DataTableServerSideRequest` and produces the existing `RequestDataOptions`, `ExactMatchFilter`, and `OrderByOption` DTOs. It preserves the continuation token, clamps page size to 1–250 (default 50), trims search terms, and validates requested columns against generated permissions. Invalid fields, sort indexes, and sort directions are ignored.
+The adapter accepts `DataTableServerSideRequest` and produces the existing `RequestDataOptions`, `ExactMatchFilter`, and `OrderByOption` DTOs. It preserves the continuation token, clamps page size to 1â€“250 (default 50), trims search terms, and validates requested columns against generated permissions. Invalid fields, sort indexes, and sort directions are ignored.
 
 Use `includeUnlistedSearchableColumns: true` to include all attributed searchable fields, such as a label rendered inside a phone-number column. By default, global search respects the request's searchable column selection. `GenerateRequestMapping = false` disables the adapter when only column metadata or typed predicates are needed; the server-request and request-options package references can then be omitted.
 
@@ -80,6 +80,8 @@ The following applies only when `GenerateSearchExpressions` is enabled. The defa
 - Strings, booleans, nullable booleans, native enums, and string-valued Soenneker EnumValues are supported. EnumValues are compared as scalar instances rather than querying a synthetic `.Value` document path.
 - `IncludeNestedProperties = true` includes attributed properties of nested objects and generates null checks. Collections, generic nested objects, and cycles are not traversed.
 - Inherited public properties and conditional `JsonIgnore` attributes are supported; unconditionally ignored properties are excluded.
+
+Search terms use invariant casing. For LINQ to Objects, `ApplySearch` also uses `ToLowerInvariant` on field values. For other providers and standalone predicates from `GetFieldPredicate` or `CreateSearchPredicate`, field values use `ToLower` for compatibility with Cosmos LINQ.
 
 The query provider must translate the generated operations (`Contains`, `ToLower`, optional `Replace`, and equality). This package does not depend on Quark, Cosmos, or a particular repository. Provider-specific query behavior remains the consumer's responsibility. No persisted search field is required.
 

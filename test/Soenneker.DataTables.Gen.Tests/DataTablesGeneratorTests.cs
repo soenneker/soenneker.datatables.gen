@@ -6,6 +6,83 @@ namespace Soenneker.DataTables.Gen.Tests;
 public sealed class DataTablesGeneratorTests
 {
     [Test]
+    public void Cosmos_LINQ_translates_ToLower_but_does_not_support_ToLowerInvariant_on_document_fields()
+    {
+        GeneratorTestCompilation.Execute("""
+            using Soenneker.DataTables.Attributes.Column;
+            using Soenneker.DataTables.Gen;
+            [GenerateDataTable(IncludeNestedProperties = true)]
+            public sealed class Row
+            {
+                [DataTableColumn(Searchable = true)] public string? Name { get; set; }
+                [DataTableColumn(Searchable = true)] public Organization? Organization { get; set; }
+            }
+            public sealed class Organization { public string? Label { get; set; } }
+            """, """
+            using System;
+            using System.Linq;
+            using Microsoft.Azure.Cosmos;
+            using Microsoft.Azure.Cosmos.Linq;
+            public static class Probe
+            {
+                public static void Run()
+                {
+                    // ToQueryDefinition runs the real Cosmos translator locally without executing a request.
+                    using var client = new CosmosClient("https://localhost:8081", Convert.ToBase64String(new byte[64]));
+                    var rows = client.GetContainer("db", "rows").GetItemLinqQueryable<Row>();
+                    Check(RowDataTable.ApplySearch(rows, "INDIGO", ["Name"]), "Name");
+                    Check(RowDataTable.ApplySearch(rows, "INDIGO", ["Organization"]), "Label");
+                    Check(rows.Where(RowDataTable.CreateSearchPredicate("INDIGO", ["Name"])), "Name");
+                    Check(rows.Where(RowDataTable.GetFieldPredicate("Organization", "INDIGO")!), "Label");
+                }
+
+                private static void Check(IQueryable<Row> query, string field)
+                {
+                    string sql = query.ToQueryDefinition().QueryText;
+                    if (!sql.Contains("LOWER(") || !sql.Contains(field))
+                        throw new Exception($"Expected Cosmos to lowercase {field} in the translated query. SQL was {sql}");
+                }
+            }
+            """);
+    }
+
+    [Test]
+    public void Case_insensitive_search_uses_consistent_casing_in_Turkish()
+    {
+        GeneratorTestCompilation.Execute("""
+            using Soenneker.DataTables.Attributes.Column;
+            using Soenneker.DataTables.Gen;
+            [GenerateDataTable]
+            public sealed class Row
+            {
+                [DataTableColumn(Searchable = true)] public string Name { get; set; } = "INDIGO";
+            }
+            """, """
+            using System;
+            using System.Globalization;
+            using System.Linq;
+            public static class Probe
+            {
+                public static void Run()
+                {
+                    CultureInfo previous = CultureInfo.CurrentCulture;
+                    try
+                    {
+                        CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("tr-TR");
+                        var rows = new[] { new Row() }.AsQueryable();
+                        if (!RowDataTable.ApplySearch(rows, "in digo").Any()) throw new Exception("Default fields failed");
+                        if (!RowDataTable.ApplySearch(rows, "in digo", ["Name"]).Any()) throw new Exception("Explicit fields failed");
+                    }
+                    finally
+                    {
+                        CultureInfo.CurrentCulture = previous;
+                    }
+                }
+            }
+            """);
+    }
+
+    [Test]
     public void Explicitly_searchable_nested_column_matches_string_leaves_and_handles_nulls()
     {
         GeneratorTestCompilation.Execute("""
