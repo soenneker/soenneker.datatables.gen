@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Collections.Generic;
 using System.Text;
 using Microsoft.CodeAnalysis;
 using static Soenneker.DataTables.Gen.SymbolMetadata;
@@ -29,21 +30,19 @@ internal static class DataTableEmitter
         AttributeData? options = Attribute(model, "Soenneker.DataTables.Gen.GenerateDataTableAttribute");
         bool expressions = options != null && Flag(options, "GenerateSearchExpressions", true);
         var columns = PropertyPaths(model, Flag(options, "IncludeNestedProperties"));
-        var aliases = new System.Collections.Generic.Dictionary<string, IPropertySymbol[]>(StringComparer.OrdinalIgnoreCase);
-        foreach (IPropertySymbol[] column in columns)
+        var aliases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (ColumnMetadata column in columns)
         {
-            foreach (string alias in new[] { ExternalName(column), Field(column) }.Distinct(StringComparer.OrdinalIgnoreCase))
+            string? duplicate = !aliases.Add(column.ExternalName) ? column.ExternalName :
+                !StringComparer.OrdinalIgnoreCase.Equals(column.ExternalName, column.Field) && !aliases.Add(column.Field) ? column.Field : null;
+            if (duplicate != null)
             {
-                if (aliases.TryGetValue(alias, out IPropertySymbol[]? existing) && existing != column)
-                {
-                    context.ReportDiagnostic(Diagnostic.Create(_duplicateColumn, column.Last().Locations.FirstOrDefault(), model.Name, alias));
-                    return;
-                }
-                aliases[alias] = column;
+                context.ReportDiagnostic(Diagnostic.Create(_duplicateColumn, column.Property.Locations.FirstOrDefault(), model.Name, duplicate));
+                return;
             }
-            if (expressions && Column(column).Searchable && !SupportsSearch(column.Last().Type) && !StringLeaves(column, columns).Any())
+            if (expressions && column.Searchable && !SupportsSearch(column.Property.Type) && column.StringLeaves == null)
             {
-                context.ReportDiagnostic(Diagnostic.Create(_unsupportedSearch, column.Last().Locations.FirstOrDefault(), ExternalName(column), column.Last().Type.ToDisplayString()));
+                context.ReportDiagnostic(Diagnostic.Create(_unsupportedSearch, column.Property.Locations.FirstOrDefault(), column.ExternalName, column.Property.Type.ToDisplayString()));
                 return;
             }
         }
@@ -59,7 +58,7 @@ internal static class DataTableEmitter
             code.Append("    /// <summary>Explicitly permitted ").Append(searchable ? "search" : "order").Append(" field paths.</summary>\n")
                 .Append("    public static global::System.Collections.Generic.IReadOnlyList<string> ").Append(name)
                 .Append(" { get; } = global::System.Array.AsReadOnly(new string[] { ")
-                .Append(string.Join(", ", columns.Where(c => searchable ? Column(c).Searchable : Column(c).Orderable).Select(c => Field(c)).Distinct(StringComparer.OrdinalIgnoreCase).Select(Quote)))
+                .Append(string.Join(", ", columns.Where(c => searchable ? c.Searchable : c.Orderable).Select(c => Quote(c.Field))))
                 .Append(" });\n");
         }
         if (Flag(options, "GenerateRequestMapping", true)) RequestDtoEmitter.Emit(code);
@@ -70,7 +69,8 @@ internal static class DataTableEmitter
                 .Append("    public static global::System.Linq.Expressions.Expression<global::System.Func<").Append(type).Append(", bool>>? GetFieldPredicate(string field, string term) => BuildFieldPredicate(field, term, false);\n")
                 .Append("    private static global::System.Linq.Expressions.Expression<global::System.Func<").Append(type).Append(", bool>>? BuildFieldPredicate(string field, string term, bool inMemory)\n    {\n")
                 .Append("        if (field == null) throw new global::System.ArgumentNullException(nameof(field));\n        if (term == null) throw new global::System.ArgumentNullException(nameof(term));\n        switch (field.ToLowerInvariant())\n        {\n");
-            foreach (IPropertySymbol[] column in columns.Where(c => Column(c).Searchable)) EmitPredicate(code, column, columns);
+            foreach (ColumnMetadata column in columns)
+                if (column.Searchable) EmitPredicate(code, column);
             code.Append("            default: return null;\n        }\n    }\n");
             EmitSearch(code, type);
         }
@@ -83,47 +83,47 @@ internal static class DataTableEmitter
         type.TypeKind == TypeKind.Enum || type is INamedTypeSymbol named && (IsEnumValue(named) ||
             named.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T && named.TypeArguments[0].SpecialType == SpecialType.System_Boolean);
 
-    private static System.Collections.Generic.IEnumerable<IPropertySymbol[]> StringLeaves(IPropertySymbol[] parent, System.Collections.Generic.List<IPropertySymbol[]> columns) =>
-        columns.Where(path => path.Length > parent.Length && path.Take(parent.Length).SequenceEqual(parent, SymbolEqualityComparer.Default) && path.Last().Type.SpecialType == SpecialType.System_String);
-
-    private static void EmitPredicate(StringBuilder code, IPropertySymbol[] column, System.Collections.Generic.List<IPropertySymbol[]> columns)
+    private static void EmitPredicate(StringBuilder code, ColumnMetadata column)
     {
-        foreach (string alias in new[] { ExternalName(column), Field(column) }.Distinct(StringComparer.OrdinalIgnoreCase))
-            code.Append("            case ").Append(Quote(alias.ToLowerInvariant())).Append(":\n");
+        code.Append("            case ").Append(Quote(column.ExternalName.ToLowerInvariant())).Append(":\n");
+        if (!StringComparer.OrdinalIgnoreCase.Equals(column.ExternalName, column.Field))
+            code.Append("            case ").Append(Quote(column.Field.ToLowerInvariant())).Append(":\n");
         code.Append("            {\n");
-        AttributeData? options = Attribute(column.Last(), "Soenneker.DataTables.Gen.DataTableSearchOptionsAttribute");
+        AttributeData? options = Attribute(column.Property, "Soenneker.DataTables.Gen.DataTableSearchOptionsAttribute");
         bool ignoreCase = Flag(options, "IgnoreCase", true);
         string removed = Text(options, "RemoveCharacters") ?? "";
         code.Append("                string value = ").Append(Normalize("term", ignoreCase, removed)).Append(";\n")
             .Append("                if (value.Length == 0) return item => false;\n");
-        if (column.Last().Type.SpecialType == SpecialType.System_String || !SupportsSearch(column.Last().Type))
+        if (column.Property.Type.SpecialType == SpecialType.System_String || !SupportsSearch(column.Property.Type))
         {
-            var paths = column.Last().Type.SpecialType == SpecialType.System_String ? new[] { column } : StringLeaves(column, columns);
-            string Match(bool invariant) => string.Join(" || ", paths.Select(path =>
-                "(" + Guard(path) + Access(path) + " != null && " + Normalize(Access(path), ignoreCase, removed, invariant) + ".Contains(value))"));
+            string MatchPath(ColumnMetadata path, bool invariant) =>
+                "(" + path.Guard + path.Access + " != null && " + Normalize(path.Access, ignoreCase, removed, invariant) + ".Contains(value))";
+            string Match(bool invariant) => column.StringLeaves == null ? MatchPath(column, invariant) :
+                string.Join(" || ", column.StringLeaves.Select(path => MatchPath(path, invariant)));
 
             // Cosmos LINQ translates ToLower but rejects ToLowerInvariant. Keep the latter out of provider expressions.
             if (ignoreCase)
                 code.Append("                if (inMemory) return item => ").Append(Match(true)).Append(";\n");
             code.Append("                return item => ").Append(Match(false)).Append(";\n");
         }
-        else if (column.Last().Type.SpecialType == SpecialType.System_Boolean || column.Last().Type is INamedTypeSymbol nullable && nullable.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
-            code.Append("                if (!bool.TryParse(value, out bool expected)) return item => false;\n                return item => ").Append(Guard(column)).Append(Access(column)).Append(" == expected;\n");
+        else if (column.Property.Type.SpecialType == SpecialType.System_Boolean || column.Property.Type is INamedTypeSymbol nullable && nullable.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
+            code.Append("                if (!bool.TryParse(value, out bool expected)) return item => false;\n                return item => ").Append(column.Guard).Append(column.Access).Append(" == expected;\n");
         else
         {
-            var type = (INamedTypeSymbol)column.Last().Type;
+            var type = (INamedTypeSymbol)column.Property.Type;
+            string typeName = TypeName(type);
             IFieldSymbol[] values = EnumValues(type);
             for (int i = 0; i < values.Length; i++)
             {
-                string text = type.TypeKind == TypeKind.Enum ? Quote(values[i].Name) : TypeName(type) + ".@" + values[i].Name + ".Value";
+                string text = type.TypeKind == TypeKind.Enum ? Quote(values[i].Name) : typeName + ".@" + values[i].Name + ".Value";
                 code.Append("                bool match").Append(i).Append(" = ").Append(Normalize(text, ignoreCase, removed)).Append(".Contains(value);\n");
             }
-            code.Append("                return item => ").Append(Guard(column)).Append('(');
+            code.Append("                return item => ").Append(column.Guard).Append('(');
             if (values.Length == 0) code.Append("false");
             for (int i = 0; i < values.Length; i++)
             {
                 if (i != 0) code.Append(" || ");
-                code.Append("(match").Append(i).Append(" && ").Append(Access(column)).Append(" == ").Append(TypeName(type)).Append(".@").Append(values[i].Name).Append(')');
+                code.Append("(match").Append(i).Append(" && ").Append(column.Access).Append(" == ").Append(typeName).Append(".@").Append(values[i].Name).Append(')');
             }
             code.Append(");\n");
         }
@@ -132,6 +132,9 @@ internal static class DataTableEmitter
 
     private static string Normalize(string expression, bool ignoreCase, string removed, bool invariant = true)
     {
+        if (removed.Length == 0)
+            return ignoreCase ? expression + (invariant ? ".ToLowerInvariant()" : ".ToLower()") : expression;
+
         var code = new StringBuilder(expression);
         if (ignoreCase) code.Append(invariant ? ".ToLowerInvariant()" : ".ToLower()");
         foreach (char character in removed.Distinct()) code.Append(".Replace(").Append(Quote(character.ToString())).Append(", \"\")");

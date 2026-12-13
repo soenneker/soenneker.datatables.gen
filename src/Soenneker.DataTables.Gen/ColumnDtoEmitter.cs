@@ -9,23 +9,25 @@ namespace Soenneker.DataTables.Gen;
 
 internal static class ColumnDtoEmitter
 {
-    internal static void Emit(StringBuilder code, List<IPropertySymbol[]> columns)
+    internal static void Emit(StringBuilder code, List<ColumnMetadata> columns)
     {
         code.Append("""
                 /// <summary>Creates fresh DataTableColumn DTOs so callers can customize display settings without mutating generated permissions.</summary>
                 public static global::System.Collections.Generic.List<global::Soenneker.DataTables.Dtos.Column.DataTableColumn> Columns => CreateColumns();
                 /// <summary>Creates DataTables column DTOs in their declared display order.</summary>
                 public static global::System.Collections.Generic.List<global::Soenneker.DataTables.Dtos.Column.DataTableColumn> CreateColumns() =>
-                    new global::System.Collections.Generic.List<global::Soenneker.DataTables.Dtos.Column.DataTableColumn>
+                    new global::System.Collections.Generic.List<global::Soenneker.DataTables.Dtos.Column.DataTableColumn>(
+            """).Append(columns.Count).Append("""
+            )
                     {
             """);
-        foreach (IPropertySymbol[] column in columns.OrderBy(DisplayOrder))
+        foreach (ColumnMetadata column in columns.OrderBy(DisplayOrder))
         {
-            AttributeData? attribute = Attribute(column.Last(), ColumnAttribute);
-            TypedConstant data = attribute?.NamedArguments.FirstOrDefault(pair => pair.Key == "Data").Value ?? default;
+            AttributeData? attribute = column.Column;
+            TypedConstant data = column.Data;
             code.Append("        new global::Soenneker.DataTables.Dtos.Column.DataTableColumn\n        {\n            Data = ")
-                .Append(data.Kind != TypedConstantKind.Array && data.Value == null ? Quote(ExternalName(column)) : data.ToCSharpString()).Append(",\n            Searchable = ")
-                .Append(Column(column).Searchable ? "true" : "false").Append(",\n            Orderable = ").Append(Column(column).Orderable ? "true" : "false").Append(",\n");
+                .Append(data.Kind != TypedConstantKind.Array && data.Value == null ? Quote(column.ExternalName) : data.ToCSharpString()).Append(",\n            Searchable = ")
+                .Append(column.Searchable ? "true" : "false").Append(",\n            Orderable = ").Append(column.Orderable ? "true" : "false").Append(",\n");
             if (attribute != null)
                 foreach (var pair in attribute.NamedArguments)
                     if (pair.Key != "Data" && pair.Key != "Searchable" && pair.Key != "Orderable")
@@ -40,10 +42,10 @@ internal static class ColumnDtoEmitter
                         new global::System.Collections.Generic.Dictionary<string, string>(global::System.StringComparer.OrdinalIgnoreCase)
                         {
             """);
-        foreach (IPropertySymbol[] column in columns)
-            code.Append("            [").Append(Quote(ExternalName(column))).Append("] = ").Append(Quote(Field(column))).Append(",\n");
+        foreach (ColumnMetadata column in columns)
+            code.Append("            [").Append(Quote(column.ExternalName)).Append("] = ").Append(Quote(column.Field)).Append(",\n");
         code.Append("        });\n");
     }
 
-    private static int DisplayOrder(IPropertySymbol[] column) => Column(column).Order == -1 ? int.MaxValue : Column(column).Order;
+    private static int DisplayOrder(ColumnMetadata column) => column.Order == -1 ? int.MaxValue : column.Order;
 }
