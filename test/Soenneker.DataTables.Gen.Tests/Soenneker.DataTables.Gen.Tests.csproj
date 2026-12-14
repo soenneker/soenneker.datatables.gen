@@ -9,7 +9,7 @@
     </PropertyGroup>
 
     <ItemGroup>
-        <PackageReference Include="Soenneker.DataTables.Dtos.Column" Version="11.0.46" />
+        <PackageReference Include="Soenneker.DataTables.Dtos.Column" Version="11.0.47" />
         <PackageReference Include="Soenneker.DataTables.Dtos.ServerSideRequest" Version="11.0.47" />
         <PackageReference Include="Soenneker.Extensions.IQueryables" Version="11.0.280" />
         <PackageReference Include="Microsoft.Azure.Cosmos" Version="3.65.0" />
