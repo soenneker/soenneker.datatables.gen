@@ -47,13 +47,16 @@ internal static class GeneratedSupport
             {
                 internal sealed class DataTableParameterReplacer : global::System.Linq.Expressions.ExpressionVisitor
                 {
-                    private readonly global::System.Linq.Expressions.ParameterExpression _source;
+                    private global::System.Linq.Expressions.ParameterExpression? _source;
                     private readonly global::System.Linq.Expressions.ParameterExpression _target;
-                    internal DataTableParameterReplacer(global::System.Linq.Expressions.ParameterExpression source, global::System.Linq.Expressions.ParameterExpression target)
+                    internal DataTableParameterReplacer(global::System.Linq.Expressions.ParameterExpression target) => _target = target;
+
+                    internal global::System.Linq.Expressions.Expression Replace(global::System.Linq.Expressions.LambdaExpression predicate)
                     {
-                        _source = source;
-                        _target = target;
+                        _source = predicate.Parameters[0];
+                        return Visit(predicate.Body)!;
                     }
+
                     protected override global::System.Linq.Expressions.Expression VisitParameter(global::System.Linq.Expressions.ParameterExpression node) => node == _source ? _target : node;
                 }
             }

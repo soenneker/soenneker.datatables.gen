@@ -6,6 +6,51 @@ namespace Soenneker.DataTables.Gen.Tests;
 public sealed class DataTablesGeneratorTests
 {
     [Test]
+    public void Search_preserves_term_boundaries_and_deduplicates_requested_fields()
+    {
+        GeneratorTestCompilation.Execute("""
+            using Soenneker.DataTables.Attributes.Column;
+            using Soenneker.DataTables.Gen;
+            [GenerateDataTable]
+            public sealed class Row
+            {
+                [DataTableColumn(Searchable = true)] public string Name { get; set; } = "Ada";
+                [DataTableColumn(Searchable = true)] public string City { get; set; } = "London";
+                [DataTableColumn(Searchable = true)] public string A { get; set; } = "";
+                [DataTableColumn(Searchable = true)] public string B { get; set; } = "";
+                [DataTableColumn(Searchable = true)] public string C { get; set; } = "";
+                [DataTableColumn(Searchable = true)] public string D { get; set; } = "";
+                [DataTableColumn(Searchable = true)] public string E { get; set; } = "";
+                [DataTableColumn(Searchable = true)] public string F { get; set; } = "";
+                [DataTableColumn(Searchable = true)] public string G { get; set; } = "";
+            }
+            """, """
+            using System;
+            using System.Linq;
+            using Soenneker.DataTables.Dtos.ServerSideRequest;
+            public static class Probe
+            {
+                public static void Run()
+                {
+                    var row = new Row();
+                    if (!RowDataTable.CreateSearchPredicate("  ada\t\u2003London  ").Compile()(row)) throw new Exception("Missing match");
+                    if (RowDataTable.CreateSearchPredicate("ada paris").Compile()(row)) throw new Exception("Missing term accepted");
+                    if (RowDataTable.CreateSearchPredicate("ada", Array.Empty<string>()).Compile()(row)) throw new Exception("Empty allowlist");
+                    var fields = new[] { "Name", "NAME", "City", "A", "B", "C", "D", "E", "F", "City", "G", "g" };
+                    var request = new DataTableServerSideRequest
+                    {
+                        Search = new() { Value = "ada" },
+                        Columns = fields.Select(name => new DataTableColumnRequest { Data = name, Searchable = true }).ToList()
+                    };
+                    var options = RowDataTable.ToRequestDataOptions(request);
+                    if (!options.SearchFields!.SequenceEqual(fields.Distinct(StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase))
+                        throw new Exception("Changed field order or duplicate fields");
+                }
+            }
+            """);
+    }
+
+    [Test]
     public void Cosmos_LINQ_translates_ToLower_but_does_not_support_ToLowerInvariant_on_document_fields()
     {
         GeneratorTestCompilation.Execute("""

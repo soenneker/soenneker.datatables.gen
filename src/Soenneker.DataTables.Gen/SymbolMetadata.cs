@@ -79,8 +79,22 @@ internal static class SymbolMetadata
         a.AttributeClass?.MetadataName == "EnumValueAttribute`1" &&
         a.AttributeClass.ContainingNamespace.ToDisplayString() == "Soenneker.Gen.EnumValues" &&
         a.AttributeClass.TypeArguments[0].SpecialType == SpecialType.System_String) ||
-        type.GetMembers("Value").OfType<IPropertySymbol>().Any(p => p.Type.SpecialType == SpecialType.System_String) && EnumValues(type).Length > 0;
+        HasStringValueAndFields(type);
 
-    internal static IFieldSymbol[] EnumValues(INamedTypeSymbol type) => type.GetMembers().OfType<IFieldSymbol>().Where(f =>
-        f.IsStatic && f.DeclaredAccessibility == Accessibility.Public && SymbolEqualityComparer.Default.Equals(f.Type, type)).ToArray();
+    private static bool HasStringValueAndFields(INamedTypeSymbol type)
+    {
+        foreach (ISymbol member in type.GetMembers("Value"))
+        {
+            if (member is not IPropertySymbol { Type.SpecialType: SpecialType.System_String }) continue;
+            foreach (ISymbol candidate in type.GetMembers())
+                if (candidate is IFieldSymbol field && IsEnumField(field, type)) return true;
+            break;
+        }
+        return false;
+    }
+
+    private static bool IsEnumField(IFieldSymbol field, INamedTypeSymbol type) =>
+        field.IsStatic && field.DeclaredAccessibility == Accessibility.Public && SymbolEqualityComparer.Default.Equals(field.Type, type);
+
+    internal static IFieldSymbol[] EnumValues(INamedTypeSymbol type) => type.GetMembers().OfType<IFieldSymbol>().Where(f => IsEnumField(f, type)).ToArray();
 }

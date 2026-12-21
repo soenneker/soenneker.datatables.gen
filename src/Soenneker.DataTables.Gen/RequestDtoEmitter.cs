@@ -33,8 +33,22 @@ internal static class RequestDtoEmitter
                     if (column.Data == null || !column.Searchable || !FieldMappings.TryGetValue(column.Data, out string? field) || !_searchable.Contains(field)) continue;
                     if (options.Search != null && !includeUnlistedSearchableColumns)
                     {
-                        selected ??= new global::System.Collections.Generic.HashSet<string>(global::System.StringComparer.OrdinalIgnoreCase);
-                        if (selected.Add(field)) options.SearchFields.Add(field);
+                        if (options.SearchFields.Count < 8)
+                        {
+                            bool duplicate = false;
+                            foreach (string existing in options.SearchFields)
+                            {
+                                if (!string.Equals(existing, field, global::System.StringComparison.OrdinalIgnoreCase)) continue;
+                                duplicate = true;
+                                break;
+                            }
+                            if (!duplicate) options.SearchFields.Add(field);
+                        }
+                        else
+                        {
+                            selected ??= new global::System.Collections.Generic.HashSet<string>(options.SearchFields, global::System.StringComparer.OrdinalIgnoreCase);
+                            if (selected.Add(field)) options.SearchFields.Add(field);
+                        }
                     }
                     if (!string.IsNullOrWhiteSpace(column.Search?.Value))
                         options.Filters.Add(new global::Soenneker.Dtos.Filters.ExactMatch.ExactMatchFilter { Field = field, Value = column.Search!.Value!.Trim() });
