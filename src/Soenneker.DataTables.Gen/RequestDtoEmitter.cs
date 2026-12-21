@@ -28,10 +28,13 @@ internal static class RequestDtoEmitter
                 if (options.Search != null && includeUnlistedSearchableColumns)
                     options.SearchFields.AddRange(SearchableFields);
                 if (request.Columns == null) return options;
+                bool selectFields = options.Search != null && !includeUnlistedSearchableColumns;
                 foreach (var column in request.Columns)
                 {
-                    if (column.Data == null || !column.Searchable || !FieldMappings.TryGetValue(column.Data, out string? field) || !_searchable.Contains(field)) continue;
-                    if (options.Search != null && !includeUnlistedSearchableColumns)
+                    if (column.Data == null || !column.Searchable) continue;
+                    if (!selectFields && column.Search == null) continue;
+                    if (!FieldMappings.TryGetValue(column.Data, out string? field) || !_searchable.Contains(field)) continue;
+                    if (selectFields)
                     {
                         if (options.SearchFields.Count < 8)
                         {

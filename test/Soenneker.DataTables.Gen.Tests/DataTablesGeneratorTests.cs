@@ -36,6 +36,20 @@ public sealed class DataTablesGeneratorTests
                     if (!RowDataTable.CreateSearchPredicate("  ada\t\u2003London  ").Compile()(row)) throw new Exception("Missing match");
                     if (RowDataTable.CreateSearchPredicate("ada paris").Compile()(row)) throw new Exception("Missing term accepted");
                     if (RowDataTable.CreateSearchPredicate("ada", Array.Empty<string>()).Compile()(row)) throw new Exception("Empty allowlist");
+                    if (!RowDataTable.CreateSearchPredicate("ada", new[] { "name" }).Compile()(row))
+                        throw new Exception("Single-field predicate did not match");
+                    if (RowDataTable.CreateSearchPredicate("ada paris", new[] { "name" }).Compile()(row))
+                        throw new Exception("Single-field predicate lost a term");
+                    var local = new DataTableServerSideRequest
+                    {
+                        Columns = new()
+                        {
+                            new() { Data = "City", Searchable = true },
+                            new() { Data = "Name", Searchable = true, Search = new() { Value = " Ada " } }
+                        }
+                    };
+                    if (RowDataTable.ToRequestDataOptions(local).Filters!.Single().Value?.ToString() != "Ada")
+                        throw new Exception("Column-only filter was lost");
                     var fields = new[] { "Name", "NAME", "City", "A", "B", "C", "D", "E", "F", "City", "G", "g" };
                     var request = new DataTableServerSideRequest
                     {

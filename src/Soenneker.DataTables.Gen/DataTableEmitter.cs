@@ -187,7 +187,10 @@ internal static class DataTableEmitter
                             if (predicate == null) continue;
                             global::System.Linq.Expressions.Expression body = predicate.Body;
                             if (parameter == null)
+                            {
+                                if (start == search.Length && selected.Count == 1) return predicate;
                                 parameter = predicate.Parameters[0];
+                            }
                             else
                             {
                                 replacer ??= new global::Soenneker.DataTables.Gen.Internal.DataTableParameterReplacer(parameter);
